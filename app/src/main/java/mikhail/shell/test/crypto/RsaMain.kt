@@ -8,13 +8,6 @@ import kotlin.math.min
 
 private const val bitLength = 1024
 
-interface Encryptor {
-    fun encrypt(bytes: ByteArray): ByteArray
-    fun decrypt(bytes: ByteArray): ByteArray
-    fun getPublicKey(): ByteArray
-    fun setOtherPublicKey(key: ByteArray)
-}
-
 fun ByteArray.pad(length: Int): ByteArray {
     if (size == length) return this
     val paddedArray = ByteArray(length)
@@ -26,16 +19,17 @@ fun ByteArray.pad(length: Int): ByteArray {
     return paddedArray
 }
 
-class RsaEncryptor(
-    p: BigInteger,
-    q: BigInteger,
-    private val random: Random = SecureRandom()
-) : Encryptor {
-    private val module = p * q
+class RsaEncryptor(random: Random) {
+    val module: BigInteger
+    private val phi: BigInteger
+    init {
+        val (p,q) = random.generateModulus()
+        module = p * q
+        phi = (p - BigInteger.ONE) * (q - BigInteger.ONE)
+    }
+    lateinit var otherModule: BigInteger
     private val cipherBlockSize = ceil(module.bitLength().toFloat() / 8).toInt()
-    private val phi = (p - BigInteger.ONE) * (q - BigInteger.ONE)
     private val secretKey: BigInteger
-
     init {
         var s = BigInteger.probablePrime(bitLength, random)
         while (s.gcd(phi) != BigInteger.ONE) {
@@ -43,12 +37,11 @@ class RsaEncryptor(
         }
         secretKey = s
     }
-
-    private val publicKey = secretKey.modInverse(phi)
-    private val publicKeyBytes = publicKey.toByteArray()
+    val publicKey = secretKey.modInverse(phi)
+    val publicKeyBytes = publicKey.toByteArray()
     private val maxByteCount = (module.bitLength() - 1) / 8
-    private lateinit var otherPublicKey: BigInteger
-    override fun encrypt(bytes: ByteArray): ByteArray {
+    lateinit var otherPublicKey: BigInteger
+    fun encrypt(bytes: ByteArray): ByteArray {
         if (bytes.isEmpty()) {
             return bytes
         }
@@ -76,10 +69,10 @@ class RsaEncryptor(
     }
 
     private fun encrypt(number: BigInteger): BigInteger {
-        return number.modPow(otherPublicKey, module)
+        return number.modPow(otherPublicKey, otherModule)
     }
 
-    override fun decrypt(bytes: ByteArray): ByteArray {
+    fun decrypt(bytes: ByteArray): ByteArray {
         val result = mutableListOf<Byte>()
         for (i in 0 until bytes.size step cipherBlockSize) {
             val cryptoMessage = bytes.copyOfRange(i, i + cipherBlockSize).let {
@@ -94,14 +87,6 @@ class RsaEncryptor(
             }.toList()
         }
         return result.toByteArray()
-    }
-
-    override fun getPublicKey(): ByteArray {
-        return publicKeyBytes
-    }
-
-    override fun setOtherPublicKey(key: ByteArray) {
-        otherPublicKey = BigInteger(1, key)
     }
 
     private fun decrypt(number: BigInteger): BigInteger {
@@ -134,13 +119,12 @@ operator fun BigInteger.get(bitIndex: Int): Int {
 
 fun main() {
     val random: Random = SecureRandom()
-    val (p, q) = random.generateModulus()
-    val a: Encryptor = RsaEncryptor(p, q, random)
-    val b: Encryptor = RsaEncryptor(p, q, random)
-    val y1 = a.getPublicKey()
-    val y2 = b.getPublicKey()
-    a.setOtherPublicKey(y2)
-    b.setOtherPublicKey(y1)
+    val a = RsaEncryptor(random)
+    val b = RsaEncryptor(random)
+    a.otherModule = b.module
+    b.otherModule = a.module
+    a.otherPublicKey = b.publicKey
+    b.otherPublicKey = a.publicKey
     val message = """
         Lorem Ipsum is simply dummy text of the printing and typesetting industry. Lorem Ipsum has been the industry's standard dummy text ever since 1966, when designers at Letraset and James Mosley, the librarian at St Bride Printing Library in London, took a 1914 Cicero translation and scrambled it to make dummy text for Letraset's Body Type sheets. It has survived not only many decades, but also the leap into electronic typesetting, remaining essentially unchanged. It was popularised thanks to these sheets and more recently with desktop publishing software like Aldus PageMaker and Microsoft Word including versions of Lorem Ipsum.
     """.trimIndent()
